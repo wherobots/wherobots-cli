@@ -72,18 +72,18 @@ func TestLoaderDownloadAndCache(t *testing.T) {
 func TestLoaderFallsBackToCacheWhenRefreshFails(t *testing.T) {
 	t.Parallel()
 
-	tempDir := t.TempDir()
-	cachePath := filepath.Join(tempDir, "spec.json")
-	metaPath := filepath.Join(tempDir, "spec.meta.json")
-	cachedSpec := []byte(`{"openapi":"3.0.3","info":{"title":"cached","version":"1"},"paths":{}}`)
-	if err := writeCache(cachePath, metaPath, cachedSpec, "https://old.example/spec.json", time.Now().Add(-2*time.Hour)); err != nil {
-		t.Fatalf("writeCache() error = %v", err)
-	}
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "boom", http.StatusInternalServerError)
 	}))
 	defer server.Close()
+
+	tempDir := t.TempDir()
+	cachePath := filepath.Join(tempDir, "spec.json")
+	metaPath := filepath.Join(tempDir, "spec.meta.json")
+	cachedSpec := []byte(`{"openapi":"3.0.3","info":{"title":"cached","version":"1"},"paths":{}}`)
+	if err := writeCache(cachePath, metaPath, cachedSpec, server.URL, time.Now().Add(-2*time.Hour)); err != nil {
+		t.Fatalf("writeCache() error = %v", err)
+	}
 
 	cfg := config.Config{
 		OpenAPIURL:  server.URL,

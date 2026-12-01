@@ -19,13 +19,28 @@ type cacheState struct {
 	Meta      cacheMetadata
 }
 
+// errUntrustedCache marks a cache location another local user could have
+// written; the loader ignores it rather than trusting its contents.
+var errUntrustedCache = errors.New("spec cache is not private to the current user")
+
+var errStaleCacheSource = errors.New("spec cache does not match the configured API URL")
+
 func readCache(specPath, metaPath string) (cacheState, error) {
+	if err := checkPrivateDir(filepath.Dir(specPath)); err != nil {
+		return cacheState{}, err
+	}
+	if err := checkPrivateFile(specPath); err != nil {
+		return cacheState{}, err
+	}
 	specBytes, err := os.ReadFile(specPath)
 	if err != nil {
 		return cacheState{}, err
 	}
 
 	meta := cacheMetadata{}
+	if err := checkPrivateFile(metaPath); err != nil && !isMissing(err) {
+		return cacheState{}, err
+	}
 	metaBytes, err := os.ReadFile(metaPath)
 	if err == nil {
 		if unmarshalErr := json.Unmarshal(metaBytes, &meta); unmarshalErr != nil {
@@ -44,11 +59,18 @@ func readCache(specPath, metaPath string) (cacheState, error) {
 }
 
 func writeCache(specPath, metaPath string, specBytes []byte, sourceURL string, now time.Time) error {
-	if err := os.MkdirAll(filepath.Dir(specPath), 0o755); err != nil {
+	dir := filepath.Dir(specPath)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create cache dir: %w", err)
 	}
+	// MkdirAll leaves an existing directory's mode alone; tighten one we own.
+	// If another user owns it this fails and the check below rejects it.
+	_ = os.Chmod(dir, 0o700)
+	if err := checkPrivateDir(dir); err != nil {
+		return err
+	}
 
-	if err := os.WriteFile(specPath, specBytes, 0o644); err != nil {
+	if err := writePrivateFile(specPath, specBytes); err != nil {
 		return fmt.Errorf("write spec cache: %w", err)
 	}
 
@@ -57,10 +79,35 @@ func writeCache(specPath, metaPath string, specBytes []byte, sourceURL string, n
 	if err != nil {
 		return fmt.Errorf("marshal cache metadata: %w", err)
 	}
-	if err := os.WriteFile(metaPath, metaBytes, 0o644); err != nil {
+	if err := writePrivateFile(metaPath, metaBytes); err != nil {
 		return fmt.Errorf("write cache metadata: %w", err)
 	}
 	return nil
+}
+
+// writePrivateFile writes data to a fresh 0600 temp file and renames it over
+// path, so the result is always a regular file owned by the current user,
+// even if something else (or a symlink) was planted at path.
+func writePrivateFile(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, path)
 }
 
 func cacheExists(specPath string) bool {

@@ -2,6 +2,7 @@ package spec
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -37,6 +38,10 @@ func NewLoader(cfg config.Config, creds Credentials) *Loader {
 func (l *Loader) Load(ctx context.Context) ([]byte, error) {
 	now := time.Now().UTC()
 	cached, cacheErr := readCache(l.cfg.CachePath, l.cfg.CacheMeta)
+	// Only serve a cache that was fetched from the configured spec URL.
+	if cacheErr == nil && cached.Meta.SourceURL != l.cfg.OpenAPIURL {
+		cacheErr = fmt.Errorf("%w: cached spec was fetched from %q", errStaleCacheSource, cached.Meta.SourceURL)
+	}
 	hasCache := cacheErr == nil
 
 	if hasCache && isFresh(cached.Meta, l.cfg.CacheTTL, now) {
@@ -49,7 +54,10 @@ func (l *Loader) Load(ctx context.Context) ([]byte, error) {
 			// An empty CachePath means no user cache dir resolved (e.g. HOME
 			// unset); run uncached rather than failing.
 			if l.cfg.CachePath != "" {
-				if writeErr := writeCache(l.cfg.CachePath, l.cfg.CacheMeta, specBytes, l.cfg.OpenAPIURL, now); writeErr != nil {
+				// A cache dir other users can write is skipped, not fatal:
+				// the CLI still works, it just refetches the spec each run.
+				writeErr := writeCache(l.cfg.CachePath, l.cfg.CacheMeta, specBytes, l.cfg.OpenAPIURL, now)
+				if writeErr != nil && !errors.Is(writeErr, errUntrustedCache) {
 					return nil, writeErr
 				}
 			}
