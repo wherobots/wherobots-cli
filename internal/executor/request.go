@@ -275,7 +275,7 @@ func buildRequest(
 		return nil, fmt.Errorf("missing runtime operation context")
 	}
 	if runtimeSpec.BaseURL == "" {
-		return nil, fmt.Errorf("missing base URL (no OpenAPI servers and WHEROBOTS_API_URL has no resolvable host)")
+		return nil, fmt.Errorf("missing base URL (WHEROBOTS_API_URL has no resolvable host)")
 	}
 	if len(pathArgs) != len(op.PathParamOrder) {
 		return nil, fmt.Errorf("expected %d path arguments, got %d", len(op.PathParamOrder), len(pathArgs))
