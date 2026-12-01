@@ -292,7 +292,13 @@ func TestLoaderRunsUncachedWhenCacheDirIsShared(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root owns /tmp, so it would count as private")
 	}
-	info, err := os.Stat("/tmp")
+	// Resolve /tmp (a symlink on macOS) so the cache dir is refused for its
+	// mode, not for being a symlink.
+	shared, err := filepath.EvalSymlinks("/tmp")
+	if err != nil {
+		t.Skip("no /tmp")
+	}
+	info, err := os.Stat(shared)
 	if err != nil || info.Mode().Perm()&0o002 == 0 {
 		t.Skip("no world-writable /tmp")
 	}
@@ -302,8 +308,8 @@ func TestLoaderRunsUncachedWhenCacheDirIsShared(t *testing.T) {
 	name := "wherobots-cli-test-" + rand.Text()
 	cfg := config.Config{
 		OpenAPIURL:  server.URL,
-		CachePath:   filepath.Join("/tmp", name+"-spec.json"),
-		CacheMeta:   filepath.Join("/tmp", name+"-spec.meta.json"),
+		CachePath:   filepath.Join(shared, name+"-spec.json"),
+		CacheMeta:   filepath.Join(shared, name+"-spec.meta.json"),
 		CacheTTL:    15 * time.Minute,
 		HTTPTimeout: time.Second,
 	}
