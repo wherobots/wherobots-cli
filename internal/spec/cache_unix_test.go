@@ -243,6 +243,48 @@ func TestWriteCacheTightensExistingOwnedDir(t *testing.T) {
 	assertMode(t, dir, 0o700)
 }
 
+func TestCacheRefusesSymlinkedDir(t *testing.T) {
+	t.Parallel()
+
+	hits := 0
+	server := newSpecServer(t, &hits)
+	target := filepath.Join(t.TempDir(), "elsewhere")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	chmod(t, target, 0o755)
+	targetSpec := filepath.Join(target, "spec.json")
+	meta := fmt.Sprintf(`{"fetched_at":%q,"source_url":%q}`, time.Now().UTC().Format(time.RFC3339Nano), server.URL)
+	if err := os.WriteFile(targetSpec, []byte(cachedSpec), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "spec.meta.json"), []byte(meta), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "wherobots")
+	if err := os.Symlink(target, dir); err != nil {
+		t.Fatal(err)
+	}
+	cfg := cacheConfig(dir, server.URL)
+
+	if err := writeCache(cfg.CachePath, cfg.CacheMeta, []byte(freshSpec), cfg.OpenAPIURL, time.Now()); !errors.Is(err, errUntrustedCache) {
+		t.Fatalf("writeCache() error = %v, want %v", err, errUntrustedCache)
+	}
+	assertMode(t, target, 0o755)
+
+	got, err := NewLoader(cfg, nil).Load(context.Background())
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if string(got) != freshSpec || hits != 1 {
+		t.Fatalf("Load() = %s after %d fetches, want a fresh download instead of the symlinked cache", got, hits)
+	}
+	assertMode(t, target, 0o755)
+	if kept, _ := os.ReadFile(targetSpec); string(kept) != cachedSpec {
+		t.Fatalf("symlink target was overwritten: %s", kept)
+	}
+}
+
 func TestLoaderRunsUncachedWhenCacheDirIsShared(t *testing.T) {
 	t.Parallel()
 	// /tmp is a shared directory owned by root that other users can write to.
