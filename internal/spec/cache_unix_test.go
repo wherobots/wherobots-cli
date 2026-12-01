@@ -4,6 +4,7 @@ package spec
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net/http"
@@ -298,7 +299,7 @@ func TestLoaderRunsUncachedWhenCacheDirIsShared(t *testing.T) {
 
 	hits := 0
 	server := newSpecServer(t, &hits)
-	name := filepath.Base(t.TempDir())
+	name := "wherobots-cli-test-" + rand.Text()
 	cfg := config.Config{
 		OpenAPIURL:  server.URL,
 		CachePath:   filepath.Join("/tmp", name+"-spec.json"),
@@ -306,9 +307,19 @@ func TestLoaderRunsUncachedWhenCacheDirIsShared(t *testing.T) {
 		CacheTTL:    15 * time.Minute,
 		HTTPTimeout: time.Second,
 	}
+	paths := []string{cfg.CachePath, cfg.CacheMeta}
+	for _, path := range paths {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s already exists (err = %v)", path, err)
+		}
+	}
+	// Both names were unused before Load, so anything there now is ours.
 	t.Cleanup(func() {
-		_ = os.Remove(cfg.CachePath)
-		_ = os.Remove(cfg.CacheMeta)
+		for _, path := range paths {
+			if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
+				_ = os.Remove(path)
+			}
+		}
 	})
 
 	got, err := NewLoader(cfg, nil).Load(context.Background())
