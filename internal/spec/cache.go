@@ -61,6 +61,11 @@ func readCache(specPath, metaPath string) (cacheState, error) {
 func writeCache(specPath, metaPath string, specBytes []byte, sourceURL string, now time.Time) error {
 	dir := filepath.Dir(specPath)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
+		// Something that is not a directory (e.g. a dangling symlink) is in
+		// the way; skip the cache rather than fail the command.
+		if info, lstatErr := os.Lstat(dir); lstatErr == nil && !info.IsDir() {
+			return fmt.Errorf("%w: %s is not a directory", errUntrustedCache, dir)
+		}
 		return fmt.Errorf("create cache dir: %w", err)
 	}
 	// MkdirAll leaves an existing directory's mode alone; tighten one we own

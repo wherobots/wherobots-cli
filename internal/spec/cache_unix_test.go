@@ -286,6 +286,26 @@ func TestCacheRefusesSymlinkedDir(t *testing.T) {
 	}
 }
 
+func TestLoaderRunsUncachedWhenCacheDirIsDanglingSymlink(t *testing.T) {
+	t.Parallel()
+
+	hits := 0
+	server := newSpecServer(t, &hits)
+	dir := filepath.Join(t.TempDir(), "wherobots")
+	if err := os.Symlink(filepath.Join(t.TempDir(), "missing"), dir); err != nil {
+		t.Fatal(err)
+	}
+	cfg := cacheConfig(dir, server.URL)
+
+	got, err := NewLoader(cfg, nil).Load(context.Background())
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if string(got) != freshSpec || hits != 1 {
+		t.Fatalf("Load() = %s after %d fetches, want a fresh download", got, hits)
+	}
+}
+
 func TestLoaderRunsUncachedWhenCacheDirIsShared(t *testing.T) {
 	t.Parallel()
 	// /tmp is a shared directory owned by root that other users can write to.
