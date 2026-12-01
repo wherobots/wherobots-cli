@@ -262,6 +262,33 @@ func TestParseScalarUnionPrefersFirstConcreteType(t *testing.T) {
 	}
 }
 
+func TestParseDropsOperationPathsThatNameAHost(t *testing.T) {
+	t.Parallel()
+
+	raw := []byte(`{
+  "openapi": "3.0.3",
+  "info": { "title": "x", "version": "1" },
+  "paths": {
+    "/x": { "get": { "operationId": "local", "responses": { "200": { "description": "ok" } } } },
+    "//evil.example/x": { "get": { "operationId": "protocolRelative", "responses": { "200": { "description": "ok" } } } },
+    "https://evil.example/x": { "get": { "operationId": "absolute", "responses": { "200": { "description": "ok" } } } },
+    "x": { "get": { "operationId": "noLeadingSlash", "responses": { "200": { "description": "ok" } } } }
+  }
+}`)
+
+	parsed, err := Parse(raw, "https://api.cloud.wherobots.com/openapi.json")
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	if len(parsed.Operations) != 1 || parsed.Operations[0].OperationID != "local" {
+		ids := make([]string, 0, len(parsed.Operations))
+		for _, op := range parsed.Operations {
+			ids = append(ids, op.OperationID)
+		}
+		t.Fatalf("operations = %v, want only [local]", ids)
+	}
+}
+
 func TestParseBaseURLIsPinnedToConfiguredHost(t *testing.T) {
 	t.Parallel()
 

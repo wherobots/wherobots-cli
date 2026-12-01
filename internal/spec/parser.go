@@ -40,7 +40,7 @@ func Parse(rawSpec []byte, openAPIURL string) (*RuntimeSpec, error) {
 	for pathPair := orderedmap.First(specModel.Paths.PathItems); pathPair != nil; pathPair = pathPair.Next() {
 		pathTemplate := pathPair.Key()
 		pathItem := pathPair.Value()
-		if pathItem == nil {
+		if pathItem == nil || !isOriginRelativePath(pathTemplate) {
 			continue
 		}
 		ops := pathItem.GetOperations()
@@ -99,7 +99,7 @@ func deriveBaseURL(doc *highv3.Document, openAPIURL string) string {
 		if serverURL := strings.TrimSpace(doc.Servers[0].URL); serverURL != "" {
 			if parsedServer, err := url.Parse(serverURL); err == nil {
 				resolved := specURL.ResolveReference(parsedServer)
-				if sameOrigin(resolved, specURL) && resolved.User == nil {
+				if SameOrigin(resolved, specURL) && resolved.User == nil {
 					base := url.URL{Scheme: specURL.Scheme, Host: specURL.Host, Path: resolved.Path, RawPath: resolved.RawPath}
 					return strings.TrimRight(base.String(), "/")
 				}
@@ -111,8 +111,21 @@ func deriveBaseURL(doc *highv3.Document, openAPIURL string) string {
 	return origin.String()
 }
 
-func sameOrigin(a, b *url.URL) bool {
+// SameOrigin reports whether a and b share scheme and host (including port).
+func SameOrigin(a, b *url.URL) bool {
 	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Host, b.Host)
+}
+
+// isOriginRelativePath reports whether an operation path can only name a path
+// on the API host. OpenAPI requires path keys to start with "/"; a key with a
+// scheme or an authority ("//host/...") would replace the configured host when
+// resolved against the base URL, so such operations are dropped.
+func isOriginRelativePath(path string) bool {
+	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
+		return false
+	}
+	parsed, err := url.Parse(path)
+	return err == nil && parsed.Scheme == "" && parsed.Host == "" && parsed.User == nil
 }
 
 func isOperationExcluded(op *highv3.Operation) bool {

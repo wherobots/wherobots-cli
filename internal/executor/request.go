@@ -303,6 +303,11 @@ func buildRequest(
 		return nil, fmt.Errorf("parse operation path %q: %w", resolvedPath, err)
 	}
 	fullURL := baseURL.ResolveReference(relativePath)
+	// Credentials are only ever sent to the configured API host. A path with
+	// its own scheme or authority would otherwise replace that host.
+	if !spec.SameOrigin(fullURL, baseURL) || fullURL.User != nil {
+		return nil, fmt.Errorf("operation path %q does not resolve to the configured API host %s", resolvedPath, baseURL.Host)
+	}
 
 	requiredQuery := make(map[string]struct{}, len(op.RequiredQueryParamNames()))
 	for _, name := range op.RequiredQueryParamNames() {

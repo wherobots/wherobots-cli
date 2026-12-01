@@ -220,6 +220,51 @@ func TestBuildRequestInjectsPathQueryBodyAndAuth(t *testing.T) {
 	}
 }
 
+func TestBuildRequestRefusesPathsThatLeaveTheAPIHost(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		path         string
+		multiSegment []string
+		args         []string
+		wantURL      string
+	}{
+		{name: "origin-relative path", path: "/x", wantURL: "https://api.example.com/x"},
+		{name: "protocol-relative path", path: "//evil.example/x"},
+		{name: "absolute URL", path: "https://evil.example/x"},
+		{name: "downgraded scheme on same host", path: "http://api.example.com/x"},
+		{name: "userinfo on same host", path: "//user:pass@api.example.com/x"},
+		{name: "authority from path value", path: "/{path}", multiSegment: []string{"path"}, args: []string{"/evil.example/x"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			runtimeSpec := &spec.RuntimeSpec{BaseURL: "https://api.example.com"}
+			op := &spec.Operation{Method: "GET", Path: tt.path, PathParamOrder: tt.multiSegment}
+			creds := apiKeyCreds("abc123")
+
+			req, err := BuildRequestMultiSegment(context.Background(), creds, runtimeSpec, op, tt.multiSegment, tt.args, nil, "")
+			if tt.wantURL != "" {
+				if err != nil {
+					t.Fatalf("BuildRequest() error = %v", err)
+				}
+				if got := req.URL.String(); got != tt.wantURL {
+					t.Fatalf("url = %s, want %s", got, tt.wantURL)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("BuildRequest() sent credentials to %s", req.URL)
+			}
+			if creds.applyCalls != 0 {
+				t.Fatalf("credentials applied %d times for a request off the API host", creds.applyCalls)
+			}
+		})
+	}
+}
+
 func TestBuildRequestInjectsWherobotsClientHeader(t *testing.T) {
 	// Not parallel: mutates the package-level Version var.
 	prev := Version
