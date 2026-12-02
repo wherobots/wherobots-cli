@@ -2,7 +2,6 @@ package spec
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -51,15 +50,11 @@ func (l *Loader) Load(ctx context.Context) ([]byte, error) {
 	if l.cfg.OpenAPIURL != "" {
 		specBytes, err := l.download(ctx, l.cfg.OpenAPIURL)
 		if err == nil {
-			// An empty CachePath means no user cache dir resolved (e.g. HOME
-			// unset); run uncached rather than failing.
+			// The cache is an optimization: if it cannot be written (no user
+			// cache dir, a dir other users can write, missing permissions,
+			// a full disk), still return the downloaded spec.
 			if l.cfg.CachePath != "" {
-				// A cache dir other users can write is skipped, not fatal:
-				// the CLI still works, it just refetches the spec each run.
-				writeErr := writeCache(l.cfg.CachePath, l.cfg.CacheMeta, specBytes, l.cfg.OpenAPIURL, now)
-				if writeErr != nil && !errors.Is(writeErr, errUntrustedCache) {
-					return nil, writeErr
-				}
+				_ = writeCache(l.cfg.CachePath, l.cfg.CacheMeta, specBytes, l.cfg.OpenAPIURL, now)
 			}
 			return specBytes, nil
 		}

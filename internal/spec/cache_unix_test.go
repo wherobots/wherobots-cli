@@ -306,6 +306,35 @@ func TestLoaderRunsUncachedWhenCacheDirIsDanglingSymlink(t *testing.T) {
 	}
 }
 
+func TestLoaderRunsUncachedWhenCacheDirIsUnreadable(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+
+	hits := 0
+	server := newSpecServer(t, &hits)
+	dir := filepath.Join(t.TempDir(), "wherobots")
+	cfg := cacheConfig(dir, server.URL)
+	if err := writeCache(cfg.CachePath, cfg.CacheMeta, []byte(cachedSpec), server.URL, time.Now()); err != nil {
+		t.Fatalf("writeCache() error = %v", err)
+	}
+	// Search and write permission, but no read: the directory cannot be
+	// opened, so the cache is neither read nor written.
+	if err := os.Chmod(dir, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+
+	got, err := NewLoader(cfg, nil).Load(context.Background())
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if string(got) != freshSpec || hits != 1 {
+		t.Fatalf("Load() = %s after %d fetches, want a fresh download", got, hits)
+	}
+}
+
 func TestLoaderRunsUncachedWhenCacheDirIsShared(t *testing.T) {
 	t.Parallel()
 	// /tmp is a shared directory owned by root that other users can write to.
