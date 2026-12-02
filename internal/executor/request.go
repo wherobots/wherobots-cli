@@ -304,8 +304,9 @@ func buildRequest(
 	}
 	fullURL := baseURL.ResolveReference(relativePath)
 	// Credentials are only ever sent to the configured API host. A path with
-	// its own scheme or authority would otherwise replace that host.
-	if !spec.SameOrigin(fullURL, baseURL) || fullURL.User != nil {
+	// its own scheme or authority would otherwise replace that host. Userinfo
+	// from the configured base URL is kept; a path may not supply its own.
+	if !spec.SameOrigin(fullURL, baseURL) || relativePath.User != nil {
 		return nil, fmt.Errorf("operation path %q does not resolve to the configured API host %s", resolvedPath, baseURL.Host)
 	}
 

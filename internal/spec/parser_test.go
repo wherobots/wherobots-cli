@@ -316,6 +316,10 @@ func TestParseBaseURLIsPinnedToConfiguredHost(t *testing.T) {
 		{name: "no servers", servers: `[]`, openAPI: "https://api.staging.wherobots.com/v1/openapi.json", wantBase: "https://api.staging.wherobots.com"},
 		{name: "explicit local http override", servers: `[{"url":"http://localhost:8080"}]`, openAPI: "http://localhost:8080/openapi.json", wantBase: "http://localhost:8080"},
 		{name: "no configured spec URL", servers: `[{"url":"https://attacker.example"}]`, openAPI: "", wantBase: ""},
+		{name: "configured userinfo kept", servers: `[]`, openAPI: "https://u:p@api.cloud.wherobots.com/openapi.json", wantBase: "https://u:p@api.cloud.wherobots.com"},
+		{name: "configured userinfo with relative server", servers: `[{"url":"/v2"}]`, openAPI: "https://u:p@api.cloud.wherobots.com/openapi.json", wantBase: "https://u:p@api.cloud.wherobots.com/v2"},
+		{name: "configured userinfo with matching server", servers: `[{"url":"https://api.cloud.wherobots.com/v2"}]`, openAPI: "https://u:p@api.cloud.wherobots.com/openapi.json", wantBase: "https://u:p@api.cloud.wherobots.com/v2"},
+		{name: "spec userinfo does not replace configured", servers: `[{"url":"https://x:y@api.cloud.wherobots.com/v2"}]`, openAPI: "https://u:p@api.cloud.wherobots.com/openapi.json", wantBase: "https://u:p@api.cloud.wherobots.com"},
 	}
 
 	for _, tt := range tests {

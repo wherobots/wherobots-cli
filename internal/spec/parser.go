@@ -87,8 +87,10 @@ func Parse(rawSpec []byte, openAPIURL string) (*RuntimeSpec, error) {
 // host always come from openAPIURL (the built-in default or the user's
 // WHEROBOTS_API_URL), never from the spec: the spec may be read back from an
 // on-disk cache, so it must not be able to redirect requests, and the
-// credentials attached to them, to another host. A servers entry is honoured
-// only for its path, and only when it resolves to that same scheme and host.
+// credentials attached to them, to another host. Userinfo in openAPIURL (e.g.
+// Basic Auth for a proxy) is kept; userinfo from the spec is not. A servers
+// entry is honoured only for its path, and only when it resolves to that same
+// scheme and host and carries no userinfo of its own.
 func deriveBaseURL(doc *highv3.Document, openAPIURL string) string {
 	specURL, err := url.Parse(openAPIURL)
 	if err != nil || !specURL.IsAbs() || specURL.Host == "" {
@@ -99,15 +101,15 @@ func deriveBaseURL(doc *highv3.Document, openAPIURL string) string {
 		if serverURL := strings.TrimSpace(doc.Servers[0].URL); serverURL != "" {
 			if parsedServer, err := url.Parse(serverURL); err == nil {
 				resolved := specURL.ResolveReference(parsedServer)
-				if SameOrigin(resolved, specURL) && resolved.User == nil {
-					base := url.URL{Scheme: specURL.Scheme, Host: specURL.Host, Path: resolved.Path, RawPath: resolved.RawPath}
+				if SameOrigin(resolved, specURL) && parsedServer.User == nil {
+					base := url.URL{Scheme: specURL.Scheme, User: specURL.User, Host: specURL.Host, Path: resolved.Path, RawPath: resolved.RawPath}
 					return strings.TrimRight(base.String(), "/")
 				}
 			}
 		}
 	}
 
-	origin := url.URL{Scheme: specURL.Scheme, Host: specURL.Host}
+	origin := url.URL{Scheme: specURL.Scheme, User: specURL.User, Host: specURL.Host}
 	return origin.String()
 }
 

@@ -265,6 +265,52 @@ func TestBuildRequestRefusesPathsThatLeaveTheAPIHost(t *testing.T) {
 	}
 }
 
+func TestOperationRequestKeepsConfiguredBasicAuth(t *testing.T) {
+	t.Parallel()
+
+	var gotUser, gotPass, gotKey string
+	var gotOK bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotUser, gotPass, gotOK = r.BasicAuth()
+		gotKey = r.Header.Get("x-api-key")
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(server.Close)
+
+	openAPIURL := strings.Replace(server.URL, "http://", "http://u:p@", 1) + "/openapi.json"
+	raw := []byte(`{"openapi":"3.0.3","info":{"title":"x","version":"1"},"servers":[{"url":"/v1"}],"paths":{"/x":{"get":{"responses":{"200":{"description":"ok"}}}}}}`)
+	runtimeSpec, err := spec.Parse(raw, openAPIURL)
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+
+	req, err := BuildRequest(context.Background(), apiKeyCreds("abc123"), runtimeSpec, runtimeSpec.Operations[0], nil, nil, "")
+	if err != nil {
+		t.Fatalf("BuildRequest() error = %v", err)
+	}
+	if _, err := Do(server.Client(), req); err != nil {
+		t.Fatalf("Do() error = %v", err)
+	}
+	if !gotOK || gotUser != "u" || gotPass != "p" || gotKey != "abc123" {
+		t.Fatalf("basic auth = (%q, %q, %v), x-api-key = %q; want (u, p, true), abc123", gotUser, gotPass, gotOK, gotKey)
+	}
+}
+
+func TestBuildRequestRefusesUserinfoFromPath(t *testing.T) {
+	t.Parallel()
+
+	runtimeSpec := &spec.RuntimeSpec{BaseURL: "https://u:p@api.example.com"}
+	op := &spec.Operation{Method: "GET", Path: "//x:y@api.example.com/x"}
+	creds := apiKeyCreds("abc123")
+
+	if req, err := BuildRequest(context.Background(), creds, runtimeSpec, op, nil, nil, ""); err == nil {
+		t.Fatalf("BuildRequest() sent credentials to %s", req.URL.Redacted())
+	}
+	if creds.applyCalls != 0 {
+		t.Fatalf("credentials applied %d times for a path with its own userinfo", creds.applyCalls)
+	}
+}
+
 func TestBuildRequestInjectsWherobotsClientHeader(t *testing.T) {
 	// Not parallel: mutates the package-level Version var.
 	prev := Version
