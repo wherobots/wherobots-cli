@@ -19,20 +19,6 @@ func checkPrivateDir(path string) error {
 	return checkOpenDir(path, dir)
 }
 
-// makePrivateDir tightens an existing cache directory to 0700 and then checks
-// it like checkPrivateDir. The mode change goes through the opened handle, so
-// a symlink planted at path cannot redirect it to another directory.
-func makePrivateDir(path string) error {
-	dir, err := openDirNoFollow(path)
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	// Fails on a directory another user owns; the check below rejects that.
-	_ = dir.Chmod(0o700)
-	return checkOpenDir(path, dir)
-}
-
 // openDirNoFollow opens path as a directory, refusing a symlink (or anything
 // else that is not a directory) at path itself.
 func openDirNoFollow(path string) (*os.File, error) {

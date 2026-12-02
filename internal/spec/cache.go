@@ -68,9 +68,10 @@ func writeCache(specPath, metaPath string, specBytes []byte, sourceURL string, n
 		}
 		return fmt.Errorf("create cache dir: %w", err)
 	}
-	// MkdirAll leaves an existing directory's mode alone; tighten one we own
-	// and reject one that is still not private.
-	if err := makePrivateDir(dir); err != nil {
+	// MkdirAll creates a missing directory as 0700 and leaves an existing one
+	// alone. An existing directory may be shared on purpose, so never change
+	// its mode; if it is not private, skip the cache.
+	if err := checkPrivateDir(dir); err != nil {
 		return err
 	}
 
