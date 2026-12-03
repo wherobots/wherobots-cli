@@ -33,7 +33,7 @@ Runtime credentials: `wherobots auth login` (OAuth device flow, stored session) 
 
 ### Dynamic Command Generation
 
-The CLI builds its command tree at startup from a live OpenAPI spec. `internal/spec/loader.go` fetches and caches the spec (`os.UserCacheDir()/wherobots/spec-<hash>.json`, one file per API URL, 15min TTL), `internal/spec/parser.go` extracts operations, and `internal/commands/builder.go` converts each operation into a Cobra command with flags for path params, query params, and request body fields.
+The CLI builds its command tree at startup from a live OpenAPI spec. `internal/spec/loader.go` fetches and caches the spec (`os.UserCacheDir()/wherobots/spec-<hash>.json`, one file per API URL, 15min TTL; written 0700/0600, and on Unix a cache that is not owned by the user, is writable by others, or was fetched from another URL is ignored), `internal/spec/parser.go` extracts operations and the base URL (scheme and host always from the configured spec URL, never from the spec's `servers`), and `internal/commands/builder.go` converts each operation into a Cobra command with flags for path params, query params, and request body fields.
 
 ### Curated `job-runs` Commands
 

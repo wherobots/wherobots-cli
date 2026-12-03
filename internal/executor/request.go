@@ -275,7 +275,7 @@ func buildRequest(
 		return nil, fmt.Errorf("missing runtime operation context")
 	}
 	if runtimeSpec.BaseURL == "" {
-		return nil, fmt.Errorf("missing base URL (no OpenAPI servers and WHEROBOTS_API_URL has no resolvable host)")
+		return nil, fmt.Errorf("missing base URL (WHEROBOTS_API_URL has no resolvable host)")
 	}
 	if len(pathArgs) != len(op.PathParamOrder) {
 		return nil, fmt.Errorf("expected %d path arguments, got %d", len(op.PathParamOrder), len(pathArgs))
@@ -303,6 +303,12 @@ func buildRequest(
 		return nil, fmt.Errorf("parse operation path %q: %w", resolvedPath, err)
 	}
 	fullURL := baseURL.ResolveReference(relativePath)
+	// Credentials are only ever sent to the configured API host. A path with
+	// its own scheme or authority would otherwise replace that host. Userinfo
+	// from the configured base URL is kept; a path may not supply its own.
+	if !spec.SameOrigin(fullURL, baseURL) || relativePath.User != nil {
+		return nil, fmt.Errorf("operation path %q does not resolve to the configured API host %s", resolvedPath, baseURL.Host)
+	}
 
 	requiredQuery := make(map[string]struct{}, len(op.RequiredQueryParamNames()))
 	for _, name := range op.RequiredQueryParamNames() {

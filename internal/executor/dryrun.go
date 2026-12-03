@@ -8,10 +8,15 @@ import (
 )
 
 func RenderCurl(req *http.Request, rawBody string) string {
+	// The printed command must not reveal credentials embedded in the URL
+	// (e.g. Basic Auth for a proxy); the request itself keeps them.
+	displayURL := *req.URL
+	displayURL.User = nil
+
 	parts := []string{
 		"curl",
 		"-X", req.Method,
-		shellQuote(req.URL.String()),
+		shellQuote(displayURL.String()),
 	}
 
 	headerKeys := make([]string, 0, len(req.Header))

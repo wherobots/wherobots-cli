@@ -40,7 +40,7 @@ func Parse(rawSpec []byte, openAPIURL string) (*RuntimeSpec, error) {
 	for pathPair := orderedmap.First(specModel.Paths.PathItems); pathPair != nil; pathPair = pathPair.Next() {
 		pathTemplate := pathPair.Key()
 		pathItem := pathPair.Value()
-		if pathItem == nil {
+		if pathItem == nil || !isOriginRelativePath(pathTemplate) {
 			continue
 		}
 		ops := pathItem.GetOperations()
@@ -83,36 +83,51 @@ func Parse(rawSpec []byte, openAPIURL string) (*RuntimeSpec, error) {
 	return parsed, nil
 }
 
+// deriveBaseURL returns the base URL API requests are sent to. Its scheme and
+// host always come from openAPIURL (the built-in default or the user's
+// WHEROBOTS_API_URL), never from the spec: the spec may be read back from an
+// on-disk cache, so it must not be able to redirect requests, and the
+// credentials attached to them, to another host. Userinfo in openAPIURL (e.g.
+// Basic Auth for a proxy) is kept; userinfo from the spec is not. A servers
+// entry is honoured only for its path, and only when it resolves to that same
+// scheme and host and carries no userinfo of its own.
 func deriveBaseURL(doc *highv3.Document, openAPIURL string) string {
-	if doc != nil && len(doc.Servers) > 0 && doc.Servers[0] != nil && strings.TrimSpace(doc.Servers[0].URL) != "" {
-		serverURL := strings.TrimSpace(doc.Servers[0].URL)
-		parsedServer, err := url.Parse(serverURL)
-		if err == nil {
-			if parsedServer.IsAbs() {
-				return strings.TrimRight(parsedServer.String(), "/")
-			}
-			if openAPIURL != "" {
-				parsedSpecURL, parseErr := url.Parse(openAPIURL)
-				if parseErr == nil {
-					return strings.TrimRight(parsedSpecURL.ResolveReference(parsedServer).String(), "/")
+	specURL, err := url.Parse(openAPIURL)
+	if err != nil || !specURL.IsAbs() || specURL.Host == "" {
+		return ""
+	}
+
+	if doc != nil && len(doc.Servers) > 0 && doc.Servers[0] != nil {
+		if serverURL := strings.TrimSpace(doc.Servers[0].URL); serverURL != "" {
+			if parsedServer, err := url.Parse(serverURL); err == nil {
+				resolved := specURL.ResolveReference(parsedServer)
+				if SameOrigin(resolved, specURL) && parsedServer.User == nil {
+					base := url.URL{Scheme: specURL.Scheme, User: specURL.User, Host: specURL.Host, Path: resolved.Path, RawPath: resolved.RawPath}
+					return strings.TrimRight(base.String(), "/")
 				}
 			}
 		}
-		return strings.TrimRight(serverURL, "/")
 	}
 
-	if openAPIURL == "" {
-		return ""
-	}
+	origin := url.URL{Scheme: specURL.Scheme, User: specURL.User, Host: specURL.Host}
+	return origin.String()
+}
 
-	parsedSpecURL, err := url.Parse(openAPIURL)
-	if err != nil {
-		return ""
+// SameOrigin reports whether a and b share scheme and host (including port).
+func SameOrigin(a, b *url.URL) bool {
+	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Host, b.Host)
+}
+
+// isOriginRelativePath reports whether an operation path can only name a path
+// on the API host. OpenAPI requires path keys to start with "/"; a key with a
+// scheme or an authority ("//host/...") would replace the configured host when
+// resolved against the base URL, so such operations are dropped.
+func isOriginRelativePath(path string) bool {
+	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
+		return false
 	}
-	parsedSpecURL.Path = ""
-	parsedSpecURL.RawQuery = ""
-	parsedSpecURL.Fragment = ""
-	return strings.TrimRight(parsedSpecURL.String(), "/")
+	parsed, err := url.Parse(path)
+	return err == nil && parsed.Scheme == "" && parsed.Host == "" && parsed.User == nil
 }
 
 func isOperationExcluded(op *highv3.Operation) bool {
