@@ -220,6 +220,97 @@ func TestBuildRequestInjectsPathQueryBodyAndAuth(t *testing.T) {
 	}
 }
 
+func TestBuildRequestRefusesPathsThatLeaveTheAPIHost(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		path         string
+		multiSegment []string
+		args         []string
+		wantURL      string
+	}{
+		{name: "origin-relative path", path: "/x", wantURL: "https://api.example.com/x"},
+		{name: "protocol-relative path", path: "//evil.example/x"},
+		{name: "absolute URL", path: "https://evil.example/x"},
+		{name: "downgraded scheme on same host", path: "http://api.example.com/x"},
+		{name: "userinfo on same host", path: "//user:pass@api.example.com/x"},
+		{name: "authority from path value", path: "/{path}", multiSegment: []string{"path"}, args: []string{"/evil.example/x"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			runtimeSpec := &spec.RuntimeSpec{BaseURL: "https://api.example.com"}
+			op := &spec.Operation{Method: "GET", Path: tt.path, PathParamOrder: tt.multiSegment}
+			creds := apiKeyCreds("abc123")
+
+			req, err := BuildRequestMultiSegment(context.Background(), creds, runtimeSpec, op, tt.multiSegment, tt.args, nil, "")
+			if tt.wantURL != "" {
+				if err != nil {
+					t.Fatalf("BuildRequest() error = %v", err)
+				}
+				if got := req.URL.String(); got != tt.wantURL {
+					t.Fatalf("url = %s, want %s", got, tt.wantURL)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("BuildRequest() sent credentials to %s", req.URL)
+			}
+			if creds.applyCalls != 0 {
+				t.Fatalf("credentials applied %d times for a request off the API host", creds.applyCalls)
+			}
+		})
+	}
+}
+
+func TestOperationRequestKeepsConfiguredBasicAuth(t *testing.T) {
+	t.Parallel()
+
+	var gotUser, gotPass, gotKey string
+	var gotOK bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotUser, gotPass, gotOK = r.BasicAuth()
+		gotKey = r.Header.Get("x-api-key")
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(server.Close)
+
+	openAPIURL := strings.Replace(server.URL, "http://", "http://u:p@", 1) + "/openapi.json"
+	raw := []byte(`{"openapi":"3.0.3","info":{"title":"x","version":"1"},"servers":[{"url":"/v1"}],"paths":{"/x":{"get":{"responses":{"200":{"description":"ok"}}}}}}`)
+	runtimeSpec, err := spec.Parse(raw, openAPIURL)
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+
+	req, err := BuildRequest(context.Background(), apiKeyCreds("abc123"), runtimeSpec, runtimeSpec.Operations[0], nil, nil, "")
+	if err != nil {
+		t.Fatalf("BuildRequest() error = %v", err)
+	}
+	if _, err := Do(server.Client(), req); err != nil {
+		t.Fatalf("Do() error = %v", err)
+	}
+	if !gotOK || gotUser != "u" || gotPass != "p" || gotKey != "abc123" {
+		t.Fatalf("basic auth = (%q, %q, %v), x-api-key = %q; want (u, p, true), abc123", gotUser, gotPass, gotOK, gotKey)
+	}
+}
+
+func TestBuildRequestRefusesUserinfoFromPath(t *testing.T) {
+	t.Parallel()
+
+	runtimeSpec := &spec.RuntimeSpec{BaseURL: "https://u:p@api.example.com"}
+	op := &spec.Operation{Method: "GET", Path: "//x:y@api.example.com/x"}
+	creds := apiKeyCreds("abc123")
+
+	if req, err := BuildRequest(context.Background(), creds, runtimeSpec, op, nil, nil, ""); err == nil {
+		t.Fatalf("BuildRequest() sent credentials to %s", req.URL.Redacted())
+	}
+	if creds.applyCalls != 0 {
+		t.Fatalf("credentials applied %d times for a path with its own userinfo", creds.applyCalls)
+	}
+}
+
 func TestBuildRequestInjectsWherobotsClientHeader(t *testing.T) {
 	// Not parallel: mutates the package-level Version var.
 	prev := Version

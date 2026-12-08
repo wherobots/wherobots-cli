@@ -1,6 +1,7 @@
 package spec
 
 import (
+	"fmt"
 	"testing"
 )
 
@@ -91,7 +92,7 @@ func TestParseExtractsOperationsAndSchema(t *testing.T) {
   }
 }`)
 
-	parsed, err := Parse(raw, "")
+	parsed, err := Parse(raw, "https://api.example.com/openapi.json")
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -258,5 +259,80 @@ func TestParseScalarUnionPrefersFirstConcreteType(t *testing.T) {
 	}
 	if mode.Type != "string" {
 		t.Errorf("field \"mode\" type = %q, want \"string\"", mode.Type)
+	}
+}
+
+func TestParseDropsOperationPathsThatNameAHost(t *testing.T) {
+	t.Parallel()
+
+	raw := []byte(`{
+  "openapi": "3.0.3",
+  "info": { "title": "x", "version": "1" },
+  "paths": {
+    "/x": { "get": { "operationId": "local", "responses": { "200": { "description": "ok" } } } },
+    "//evil.example/x": { "get": { "operationId": "protocolRelative", "responses": { "200": { "description": "ok" } } } },
+    "https://evil.example/x": { "get": { "operationId": "absolute", "responses": { "200": { "description": "ok" } } } },
+    "x": { "get": { "operationId": "noLeadingSlash", "responses": { "200": { "description": "ok" } } } }
+  }
+}`)
+
+	parsed, err := Parse(raw, "https://api.cloud.wherobots.com/openapi.json")
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	if len(parsed.Operations) != 1 || parsed.Operations[0].OperationID != "local" {
+		ids := make([]string, 0, len(parsed.Operations))
+		for _, op := range parsed.Operations {
+			ids = append(ids, op.OperationID)
+		}
+		t.Fatalf("operations = %v, want only [local]", ids)
+	}
+}
+
+func TestParseBaseURLIsPinnedToConfiguredHost(t *testing.T) {
+	t.Parallel()
+
+	const specURL = "https://api.cloud.wherobots.com/openapi.json"
+	tests := []struct {
+		name     string
+		servers  string
+		openAPI  string
+		wantBase string
+	}{
+		{name: "matching server", servers: `[{"url":"https://api.cloud.wherobots.com"}]`, openAPI: specURL, wantBase: "https://api.cloud.wherobots.com"},
+		{name: "matching server with path", servers: `[{"url":"https://api.cloud.wherobots.com/v2/"}]`, openAPI: specURL, wantBase: "https://api.cloud.wherobots.com/v2"},
+		{name: "relative server", servers: `[{"url":"/v2"}]`, openAPI: specURL, wantBase: "https://api.cloud.wherobots.com/v2"},
+		{name: "host differs only in case", servers: `[{"url":"HTTPS://API.cloud.wherobots.com/v2"}]`, openAPI: specURL, wantBase: "https://api.cloud.wherobots.com/v2"},
+		{name: "query and fragment dropped", servers: `[{"url":"https://api.cloud.wherobots.com/v2?x=1#frag"}]`, openAPI: specURL, wantBase: "https://api.cloud.wherobots.com/v2"},
+		{name: "unresolved server variable", servers: `[{"url":"https://{region}.attacker.example"}]`, openAPI: specURL, wantBase: "https://api.cloud.wherobots.com"},
+		{name: "ipv6 matching", servers: `[{"url":"http://[::1]:8080/v2"}]`, openAPI: "http://[::1]:8080/openapi.json", wantBase: "http://[::1]:8080/v2"},
+		{name: "ipv6 other port", servers: `[{"url":"http://[::1]:9090"}]`, openAPI: "http://[::1]:8080/openapi.json", wantBase: "http://[::1]:8080"},
+		{name: "foreign host", servers: `[{"url":"https://attacker.example"}]`, openAPI: specURL, wantBase: "https://api.cloud.wherobots.com"},
+		{name: "plain http downgrade", servers: `[{"url":"http://api.cloud.wherobots.com"}]`, openAPI: specURL, wantBase: "https://api.cloud.wherobots.com"},
+		{name: "different port", servers: `[{"url":"https://api.cloud.wherobots.com:8443"}]`, openAPI: specURL, wantBase: "https://api.cloud.wherobots.com"},
+		{name: "userinfo host confusion", servers: `[{"url":"https://api.cloud.wherobots.com@attacker.example"}]`, openAPI: specURL, wantBase: "https://api.cloud.wherobots.com"},
+		{name: "userinfo on matching host", servers: `[{"url":"https://u:p@api.cloud.wherobots.com"}]`, openAPI: specURL, wantBase: "https://api.cloud.wherobots.com"},
+		{name: "protocol-relative foreign host", servers: `[{"url":"//attacker.example"}]`, openAPI: specURL, wantBase: "https://api.cloud.wherobots.com"},
+		{name: "no servers", servers: `[]`, openAPI: "https://api.staging.wherobots.com/v1/openapi.json", wantBase: "https://api.staging.wherobots.com"},
+		{name: "explicit local http override", servers: `[{"url":"http://localhost:8080"}]`, openAPI: "http://localhost:8080/openapi.json", wantBase: "http://localhost:8080"},
+		{name: "no configured spec URL", servers: `[{"url":"https://attacker.example"}]`, openAPI: "", wantBase: ""},
+		{name: "configured userinfo kept", servers: `[]`, openAPI: "https://u:p@api.cloud.wherobots.com/openapi.json", wantBase: "https://u:p@api.cloud.wherobots.com"},
+		{name: "configured userinfo with relative server", servers: `[{"url":"/v2"}]`, openAPI: "https://u:p@api.cloud.wherobots.com/openapi.json", wantBase: "https://u:p@api.cloud.wherobots.com/v2"},
+		{name: "configured userinfo with matching server", servers: `[{"url":"https://api.cloud.wherobots.com/v2"}]`, openAPI: "https://u:p@api.cloud.wherobots.com/openapi.json", wantBase: "https://u:p@api.cloud.wherobots.com/v2"},
+		{name: "spec userinfo does not replace configured", servers: `[{"url":"https://x:y@api.cloud.wherobots.com/v2"}]`, openAPI: "https://u:p@api.cloud.wherobots.com/openapi.json", wantBase: "https://u:p@api.cloud.wherobots.com"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			raw := []byte(fmt.Sprintf(`{"openapi":"3.0.3","info":{"title":"x","version":"1"},"servers":%s,"paths":{}}`, tt.servers))
+			parsed, err := Parse(raw, tt.openAPI)
+			if err != nil {
+				t.Fatalf("Parse() error = %v", err)
+			}
+			if parsed.BaseURL != tt.wantBase {
+				t.Fatalf("BaseURL = %q, want %q", parsed.BaseURL, tt.wantBase)
+			}
+		})
 	}
 }

@@ -37,6 +37,10 @@ func NewLoader(cfg config.Config, creds Credentials) *Loader {
 func (l *Loader) Load(ctx context.Context) ([]byte, error) {
 	now := time.Now().UTC()
 	cached, cacheErr := readCache(l.cfg.CachePath, l.cfg.CacheMeta)
+	// Only serve a cache that was fetched from the configured spec URL.
+	if cacheErr == nil && cached.Meta.SourceURL != l.cfg.OpenAPIURL {
+		cacheErr = fmt.Errorf("%w: cached spec was fetched from %q", errStaleCacheSource, cached.Meta.SourceURL)
+	}
 	hasCache := cacheErr == nil
 
 	if hasCache && isFresh(cached.Meta, l.cfg.CacheTTL, now) {
@@ -46,12 +50,11 @@ func (l *Loader) Load(ctx context.Context) ([]byte, error) {
 	if l.cfg.OpenAPIURL != "" {
 		specBytes, err := l.download(ctx, l.cfg.OpenAPIURL)
 		if err == nil {
-			// An empty CachePath means no user cache dir resolved (e.g. HOME
-			// unset); run uncached rather than failing.
+			// The cache is an optimization: if it cannot be written (no user
+			// cache dir, a dir other users can write, missing permissions,
+			// a full disk), still return the downloaded spec.
 			if l.cfg.CachePath != "" {
-				if writeErr := writeCache(l.cfg.CachePath, l.cfg.CacheMeta, specBytes, l.cfg.OpenAPIURL, now); writeErr != nil {
-					return nil, writeErr
-				}
+				_ = writeCache(l.cfg.CachePath, l.cfg.CacheMeta, specBytes, l.cfg.OpenAPIURL, now)
 			}
 			return specBytes, nil
 		}

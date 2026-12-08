@@ -72,18 +72,18 @@ func TestLoaderDownloadAndCache(t *testing.T) {
 func TestLoaderFallsBackToCacheWhenRefreshFails(t *testing.T) {
 	t.Parallel()
 
-	tempDir := t.TempDir()
-	cachePath := filepath.Join(tempDir, "spec.json")
-	metaPath := filepath.Join(tempDir, "spec.meta.json")
-	cachedSpec := []byte(`{"openapi":"3.0.3","info":{"title":"cached","version":"1"},"paths":{}}`)
-	if err := writeCache(cachePath, metaPath, cachedSpec, "https://old.example/spec.json", time.Now().Add(-2*time.Hour)); err != nil {
-		t.Fatalf("writeCache() error = %v", err)
-	}
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "boom", http.StatusInternalServerError)
 	}))
 	defer server.Close()
+
+	tempDir := t.TempDir()
+	cachePath := filepath.Join(tempDir, "spec.json")
+	metaPath := filepath.Join(tempDir, "spec.meta.json")
+	cachedSpec := []byte(`{"openapi":"3.0.3","info":{"title":"cached","version":"1"},"paths":{}}`)
+	if err := writeCache(cachePath, metaPath, cachedSpec, server.URL, time.Now().Add(-2*time.Hour)); err != nil {
+		t.Fatalf("writeCache() error = %v", err)
+	}
 
 	cfg := config.Config{
 		OpenAPIURL:  server.URL,
@@ -135,5 +135,38 @@ func TestLoaderDownloadsAnonymouslyWhenCredentialsFail(t *testing.T) {
 	}
 	if sawAuth {
 		t.Fatalf("expected anonymous spec fetch when credentials fail")
+	}
+}
+
+func TestLoaderReturnsDownloadedSpecWhenCacheWriteFails(t *testing.T) {
+	t.Parallel()
+
+	specDoc := `{"openapi":"3.0.3","info":{"title":"x","version":"1"},"paths":{}}`
+	hits := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		_, _ = w.Write([]byte(specDoc))
+	}))
+	defer server.Close()
+
+	tempDir := t.TempDir()
+	cfg := config.Config{
+		OpenAPIURL: server.URL,
+		CachePath:  filepath.Join(tempDir, "spec.json"),
+		// The metadata file's directory does not exist, so the cache write fails.
+		CacheMeta:   filepath.Join(tempDir, "missing", "spec.meta.json"),
+		CacheTTL:    15 * time.Minute,
+		HTTPTimeout: time.Second,
+	}
+
+	got, err := NewLoader(cfg, nil).Load(context.Background())
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if string(got) != specDoc || hits != 1 {
+		t.Fatalf("Load() = %s after %d fetches, want the downloaded spec", got, hits)
+	}
+	if _, err := os.Stat(cfg.CacheMeta); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("cache metadata stat error = %v, want the write to have failed", err)
 	}
 }
